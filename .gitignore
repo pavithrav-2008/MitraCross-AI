@@ -1,0 +1,13 @@
+# Python environment
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Environment variables
+.env
+
+# Generated detection and tracking videos
+runs/
+output/*.mp4
+output/*.avi
