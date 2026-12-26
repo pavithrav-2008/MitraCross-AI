@@ -2,68 +2,70 @@
 import pandas as pd
 import os
 
-# Load conflict observations
-df = pd.read_csv("output/conflict_events.csv")
+INPUT = "output/conflict_events.csv"
+OUTPUT = "output/interaction_events.csv"
+
+columns = [
+    "person_id", "motorcycle_id", "start_time",
+    "end_time", "duration_seconds",
+    "minimum_distance_pixels",
+    "closest_approach_time", "observations"
+]
+
+if not os.path.exists(INPUT):
+    raise SystemExit("Run conflict_analysis.py first.")
+
+df = pd.read_csv(INPUT)
 
 if df.empty:
-    print("No interaction observations found.")
+    print("No potential interactions found.")
+    pd.DataFrame(columns=columns).to_csv(OUTPUT, index=False)
     raise SystemExit
 
-# Sort observations
 df = df.sort_values(
     ["person_id", "motorcycle_id", "frame"]
-)
+).copy()
+
+df["gap"] = df.groupby(
+    ["person_id", "motorcycle_id"]
+)["frame"].diff().fillna(0)
+
+df["event_group"] = (
+    df["gap"] > 5
+).groupby([
+    df["person_id"], df["motorcycle_id"]
+]).cumsum()
 
 events = []
 
-# Group by pedestrian and motorcycle IDs
-for (person_id, motorcycle_id), group in df.groupby(
-    ["person_id", "motorcycle_id"]
+for (person_id, motorcycle_id, group_id), group in df.groupby(
+    ["person_id", "motorcycle_id", "event_group"]
 ):
+    closest = group.loc[group["distance_pixels"].idxmin()]
 
-    group = group.sort_values("frame")
+    start = group["timestamp"].min()
+    end = group["timestamp"].max()
 
-    # Split observations into separate events
-    # when there is a gap of more than 5 frames
-    group = group.copy()
-    group["event_group"] = (
-        group["frame"].diff().fillna(0) > 5
-    ).cumsum()
+    events.append({
+        "person_id": int(person_id),
+        "motorcycle_id": int(motorcycle_id),
+        "start_time": round(start, 3),
+        "end_time": round(end, 3),
+        "duration_seconds": round(end - start, 3),
+        "minimum_distance_pixels": round(
+            closest["distance_pixels"], 2
+        ),
+        "closest_approach_time": round(
+            closest["timestamp"], 3
+        ),
+        "observations": len(group)
+    })
 
-    for event_id, event in group.groupby("event_group"):
-
-        closest = event.loc[
-            event["distance_pixels"].idxmin()
-        ]
-
-        events.append({
-            "person_id": int(person_id),
-            "motorcycle_id": int(motorcycle_id),
-            "start_time": round(event["timestamp"].min(), 3),
-            "end_time": round(event["timestamp"].max(), 3),
-            "duration_seconds": round(
-                event["timestamp"].max() -
-                event["timestamp"].min(), 3
-            ),
-            "minimum_distance_pixels": round(
-                closest["distance_pixels"], 2
-            ),
-            "closest_approach_time": round(
-                closest["timestamp"], 3
-            ),
-            "observations": len(event)
-        })
-
-# Save event summary
 os.makedirs("output", exist_ok=True)
 
-result = pd.DataFrame(events)
+result = pd.DataFrame(events, columns=columns)
+result.to_csv(OUTPUT, index=False)
 
-result.to_csv(
-    "output/interaction_events.csv",
-    index=False
-)
-
-print("Interaction event analysis completed!")
-print("Total interaction events:", len(result))
-print("Saved to output/interaction_events.csv")
+print("Event analysis completed!")
+print("Total potential interaction events:", len(result))
+print("Saved to:", OUTPUT)

@@ -3,53 +3,47 @@ import pandas as pd
 import numpy as np
 import os
 
-# Load trajectory data
-df = pd.read_csv("output/trajectories.csv")
-
-# Separate pedestrians and motorcycles
-people = df[df["object_type"] == "person"]
-motorcycles = df[df["object_type"] == "motorcycle"]
-
-# Distance threshold in image pixels
+INPUT = "output/trajectories.csv"
+OUTPUT = "output/conflict_events.csv"
 DISTANCE_THRESHOLD = 100
 
-events = []
+columns = [
+    "frame", "timestamp", "person_id",
+    "motorcycle_id", "distance_pixels"
+]
 
-# Compare pedestrian and motorcycle positions
-for _, person in people.iterrows():
+if not os.path.exists(INPUT):
+    raise SystemExit("Run detection first. Trajectory file not found.")
 
-    nearby = motorcycles[
-        motorcycles["frame"] == person["frame"]
-    ]
+df = pd.read_csv(INPUT)
 
-    for _, bike in nearby.iterrows():
+people = df[df["object_type"] == "person"]
+bikes = df[df["object_type"] == "motorcycle"]
 
-        distance = np.sqrt(
-            (person["center_x"] - bike["center_x"]) ** 2 +
-            (person["center_y"] - bike["center_y"]) ** 2
-        )
-
-        if distance <= DISTANCE_THRESHOLD:
-
-            events.append({
-                "frame": int(person["frame"]),
-                "timestamp": person["timestamp"],
-                "person_id": int(person["object_id"]),
-                "motorcycle_id": int(bike["object_id"]),
-                "distance_pixels": round(distance, 2)
-            })
-
-# Save potential interaction events
-os.makedirs("output", exist_ok=True)
-
-events_df = pd.DataFrame(events)
-
-events_df.to_csv(
-    "output/conflict_events.csv",
-    index=False
+pairs = people.merge(
+    bikes,
+    on="frame",
+    suffixes=("_person", "_bike")
 )
 
-print("Conflict analysis completed!")
-print("Potential interaction events:", len(events_df))
-print("Results saved to output/conflict_events.csv")
+pairs["distance_pixels"] = np.sqrt(
+    (pairs["center_x_person"] - pairs["center_x_bike"]) ** 2
+    + (pairs["center_y_person"] - pairs["center_y_bike"]) ** 2
+)
 
+events = pairs[pairs["distance_pixels"] <= DISTANCE_THRESHOLD]
+
+result = pd.DataFrame({
+    "frame": events["frame"],
+    "timestamp": events["timestamp_person"],
+    "person_id": events["object_id_person"],
+    "motorcycle_id": events["object_id_bike"],
+    "distance_pixels": events["distance_pixels"].round(2)
+}, columns=columns)
+
+os.makedirs("output", exist_ok=True)
+result.to_csv(OUTPUT, index=False)
+
+print("Proximity analysis completed!")
+print("Potential interaction observations:", len(result))
+print("Saved to:", OUTPUT)
